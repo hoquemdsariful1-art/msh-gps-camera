@@ -1,1 +1,344 @@
 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#090d18">
+<title>MSH GPS CAMERA</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090d18;color:white;font-family:Arial,sans-serif}
+header{text-align:center;padding:20px;background:#111a2c}
+header h2{margin:0;color:#e6bd67;letter-spacing:2px}
+header p{color:#9ca9bd;font-size:12px}
+main{max-width:650px;margin:auto;padding:14px}
+.panel{background:#151e30;padding:15px;border-radius:15px;margin-top:14px}
+.preview{position:relative;background:#000;border-radius:15px;overflow:hidden;min-height:230px}
+#camera{width:100%;display:block;aspect-ratio:4/3;object-fit:cover}
+.overlay{position:absolute;bottom:12px;left:12px;background:#000b;padding:10px;border-radius:9px;font-size:11px;line-height:1.6;max-width:90%;white-space:pre-wrap}
+button,select{border:0;border-radius:10px;padding:13px;background:#d9b35c;color:#111;font-weight:bold}
+button:disabled{opacity:.4}
+select{width:100%;margin-top:8px}
+.buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.wide{width:100%;margin-top:10px}
+.dark{background:#27344b;color:white}
+.red{background:#dc4555;color:white}
+.info{font-size:13px;color:#c5cfdf;line-height:1.8}
+#status{color:#e8c66e;margin-top:12px;font-size:13px}
+#result img,#result video{width:100%;margin-top:12px;border-radius:12px}
+a{color:#e8c66e}
+</style>
+</head>
+<body>
+<header>
+<h2>MSH GPS CAMERA</h2>
+<p>PROFESSIONAL GPS PHOTO & VIDEO</p>
+</header>
+<main>
+<div class="preview">
+<video id="camera" autoplay playsinline muted></video>
+<div class="overlay" id="stamp">MSH GPS CAMERA
+GPS: Waiting...
+Location: Waiting...
+Date: --
+Time: --</div>
+</div>
+
+<div class="panel">
+<label>Camera Quality</label>
+<select id="quality">
+<option value="4k">4K UHD (if supported)</option>
+<option value="1080">Full HD 1080p</option>
+<option value="720">HD 720p</option>
+</select>
+<div class="buttons">
+<button id="start">START CAMERA</button>
+<button id="switch" class="dark">SWITCH CAMERA</button>
+<button id="photo">TAKE PHOTO</button>
+<button id="record" class="red">START VIDEO</button>
+</div>
+<button id="locate" class="dark wide">GET GPS LOCATION</button>
+<div id="status">Camera not started</div>
+</div>
+
+<div class="panel info" id="details">
+<b>GPS INFORMATION</b><br>
+Latitude: Waiting...<br>
+Longitude: Waiting...<br>
+Address: Waiting...
+</div>
+
+<div class="panel">
+<b>PHOTO / VIDEO RESULT</b>
+<div id="result" class="info">Your captured media will appear here.</div>
+</div>
+
+<div class="panel info">
+<b>MSH GPS CAMERA</b><br>
+Photo: GPS watermark included.<br>
+Video: GPS watermark permanently recorded into the video image.<br>
+Quality depends on your phone and browser.
+</div>
+</main>
+
+<script>
+const cam=document.getElementById('camera');
+const stamp=document.getElementById('stamp');
+const statusBox=document.getElementById('status');
+const details=document.getElementById('details');
+const result=document.getElementById('result');
+
+let stream=null;
+let facing='environment';
+let lat=null,lon=null;
+let address='Address unavailable';
+let recorder=null;
+let chunks=[];
+let photoURL=null,videoURL=null;
+let canvas=null,ctx=null,animation=null;
+
+function say(s){statusBox.textContent=s}
+
+function clock(){
+ const d=new Date();
+ return {
+  date:d.toLocaleDateString(),
+  time:d.toLocaleTimeString()
+ };
+}
+
+function gpsText(){
+ return lat===null?'GPS: Waiting...':'GPS: '+lat.toFixed(6)+', '+lon.toFixed(6);
+}
+
+function overlayLines(){
+ const t=clock();
+ return [
+  'MSH GPS CAMERA',
+  gpsText(),
+  'Location: '+address,
+  'Date: '+t.date,
+  'Time: '+t.time
+ ];
+}
+
+function updateStamp(){
+ stamp.textContent=overlayLines().join('\n');
+}
+setInterval(updateStamp,1000);
+
+async function startCamera(){
+ try{
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+
+  const q=document.getElementById('quality').value;
+  const sizes=q==='4k'
+   ?{width:{ideal:3840},height:{ideal:2160}}
+   :q==='1080'
+   ?{width:{ideal:1920},height:{ideal:1080}}
+   :{width:{ideal:1280},height:{ideal:720}};
+
+  stream=await navigator.mediaDevices.getUserMedia({
+   audio:true,
+   video:{...sizes,facingMode:facing}
+  });
+
+  cam.srcObject=stream;
+  await cam.play();
+
+  const actual=stream.getVideoTracks()[0].getSettings();
+  say('Camera ready: '+actual.width+' x '+actual.height);
+ }catch(e){
+  say('Camera error: '+e.message);
+ }
+}
+
+document.getElementById('start').onclick=startCamera;
+
+document.getElementById('switch').onclick=()=>{
+ facing=facing==='environment'?'user':'environment';
+ startCamera();
+};
+
+document.getElementById('locate').onclick=()=>{
+ if(!navigator.geolocation){
+  say('GPS not supported');
+  return;
+ }
+ say('Finding GPS location...');
+
+ navigator.geolocation.getCurrentPosition(async p=>{
+  lat=p.coords.latitude;
+  lon=p.coords.longitude;
+  address='GPS location received';
+
+  try{
+   const url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat='+lat+'&lon='+lon;
+   const r=await fetch(url);
+   const j=await r.json();
+   address=j.display_name||address;
+  }catch(e){}
+
+  details.textContent=
+   'GPS INFORMATION\nLatitude: '+lat+
+   '\nLongitude: '+lon+
+   '\nAccuracy: '+Math.round(p.coords.accuracy)+' metres'+
+   '\nAddress: '+address;
+
+  updateStamp();
+  say('GPS location received');
+ },e=>{
+  say('GPS error: '+e.message);
+ },{enableHighAccuracy:true,timeout:20000});
+};
+
+function drawWatermark(c,width,height){
+ const scale=width/600;
+ const lines=overlayLines();
+ const fontSize=Math.max(14,15*scale);
+ const lineHeight=fontSize*1.65;
+ const pad=fontSize;
+ const boxHeight=lineHeight*lines.length+pad*1.5;
+
+ c.fillStyle='rgba(0,0,0,0.72)';
+ c.fillRect(12*scale,height-boxHeight-12*scale,width-24*scale,boxHeight);
+
+ c.fillStyle='#ffffff';
+ c.font='bold '+fontSize+'px Arial';
+ c.textBaseline='top';
+
+ lines.forEach((line,i)=>{
+  c.fillText(line,22*scale,height-boxHeight+pad/2+i*lineHeight,width-44*scale);
+ });
+}
+
+document.getElementById('photo').onclick=()=>{
+ if(!stream||!cam.videoWidth){
+  say('Start camera first');
+  return;
+ }
+
+ const c=document.createElement('canvas');
+ c.width=cam.videoWidth;
+ c.height=cam.videoHeight;
+
+ const x=c.getContext('2d');
+ x.drawImage(cam,0,0,c.width,c.height);
+ drawWatermark(x,c.width,c.height);
+
+ c.toBlob(blob=>{
+  if(!blob){say('Photo failed');return;}
+  if(photoURL)URL.revokeObjectURL(photoURL);
+
+  photoURL=URL.createObjectURL(blob);
+  result.innerHTML='';
+
+  const img=document.createElement('img');
+  img.src=photoURL;
+  result.appendChild(img);
+
+  const a=document.createElement('a');
+  a.href=photoURL;
+  a.download='MSH-GPS-Photo.jpg';
+  a.textContent='DOWNLOAD PHOTO';
+  result.appendChild(document.createElement('br'));
+  result.appendChild(a);
+
+  say('Photo captured: '+c.width+' x '+c.height);
+ },'image/jpeg',0.96);
+};
+
+function makeCanvas(){
+ canvas=document.createElement('canvas');
+ canvas.width=cam.videoWidth;
+ canvas.height=cam.videoHeight;
+ ctx=canvas.getContext('2d');
+}
+
+function drawVideoFrame(){
+ if(!recorder||recorder.state!=='recording')return;
+ if(cam.videoWidth){
+  ctx.drawImage(cam,0,0,canvas.width,canvas.height);
+  drawWatermark(ctx,canvas.width,canvas.height);
+ }
+ animation=requestAnimationFrame(drawVideoFrame);
+}
+
+document.getElementById('record').onclick=()=>{
+ if(!stream||!cam.videoWidth){
+  say('Start camera first');
+  return;
+ }
+
+ const btn=document.getElementById('record');
+
+ if(recorder&&recorder.state==='recording'){
+  recorder.stop();
+  btn.textContent='START VIDEO';
+  return;
+ }
+
+ makeCanvas();
+
+ if(!canvas.captureStream){
+  say('Video recording not supported');
+  return;
+ }
+
+ const videoStream=canvas.captureStream(30);
+ stream.getAudioTracks().forEach(t=>videoStream.addTrack(t));
+
+ const mime=[
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm'
+ ].find(t=>MediaRecorder.isTypeSupported(t));
+
+ if(!mime){
+  say('Video format not supported');
+  return;
+ }
+
+ chunks=[];
+ recorder=new MediaRecorder(videoStream,{mimeType:mime});
+
+ recorder.ondataavailable=e=>{
+  if(e.data.size)chunks.push(e.data);
+ };
+
+ recorder.onstop=()=>{
+  cancelAnimationFrame(animation);
+  const blob=new Blob(chunks,{type:mime});
+  if(videoURL)URL.revokeObjectURL(videoURL);
+  videoURL=URL.createObjectURL(blob);
+
+  result.innerHTML='';
+  const v=document.createElement('video');
+  v.controls=true;
+  v.playsInline=true;
+  v.src=videoURL;
+  result.appendChild(v);
+
+  const a=document.createElement('a');
+  a.href=videoURL;
+  a.download='MSH-GPS-Video.webm';
+  a.textContent='DOWNLOAD VIDEO';
+  result.appendChild(document.createElement('br'));
+  result.appendChild(a);
+
+  videoStream.getTracks().forEach(t=>t.stop());
+  say('Video saved with GPS watermark');
+ };
+
+ recorder.start();
+ btn.textContent='STOP VIDEO';
+ say('Recording video with GPS watermark...');
+ drawVideoFrame();
+};
+
+updateStamp();
+</script>
+</body>
+</html>
+
